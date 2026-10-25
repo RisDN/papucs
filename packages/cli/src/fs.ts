@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
   mkdir,
+  lstat,
   readFile,
   readdir,
   rename,
@@ -38,10 +39,28 @@ export async function atomicWriteFile(
   }
 }
 
-export async function listFilesRecursive(root: string): Promise<string[]> {
-  if (!existsSync(root)) {
-    return [];
-  }
+export async function listFilesRecursive(
+  root: string,
+  options: {
+    includeDirectory?: (absolutePath: string) => boolean;
+    onSymbolicLink?: (absolutePath: string) => void;
+    onReadError?: (absolutePath: string, error: unknown) => void;
+  } = {},
+): Promise<string[]> {
+  if (options.onSymbolicLink || options.onReadError) {
+    try {
+      const info = await lstat(root);
+      if (info.isSymbolicLink()) {
+        options.onSymbolicLink?.(root);
+        return [];
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      if (!options.onReadError) throw error;
+      options.onReadError(root, error);
+      return [];
+    }
+  } else if (!existsSync(root)) return [];
 
   const files: string[] = [];
   const stack = [root];
@@ -50,13 +69,23 @@ export async function listFilesRecursive(root: string): Promise<string[]> {
     if (!current) {
       continue;
     }
-    const entries = await readdir(current, { withFileTypes: true });
+    let entries;
+    try {
+      entries = await readdir(current, { withFileTypes: true });
+    } catch (error) {
+      if (!options.onReadError) throw error;
+      options.onReadError(current, error);
+      continue;
+    }
     for (const entry of entries) {
       const fullPath = path.join(current, entry.name);
       if (entry.isDirectory()) {
-        stack.push(fullPath);
+        if (options.includeDirectory?.(fullPath) !== false)
+          stack.push(fullPath);
       } else if (entry.isFile()) {
         files.push(fullPath);
+      } else if (entry.isSymbolicLink()) {
+        options.onSymbolicLink?.(fullPath);
       }
     }
   }

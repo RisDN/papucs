@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { readdir } from "node:fs/promises";
+import { lstat, readdir } from "node:fs/promises";
 import path from "node:path";
 import { readLayerMeta, readServerConfig } from "./config";
 import { PapucsError } from "./errors";
@@ -82,8 +82,42 @@ export async function listActionsBuildServerTypes(
 export async function collectSourceManifest(
   context: ProjectContext,
   serverType: string,
-  options: { skipBuildLayers?: boolean } = {},
+  options: {
+    skipBuildLayers?: boolean;
+    includeFile?: (relativePath: string) => boolean;
+    includeDirectory?: (relativePath: string) => boolean;
+    onSymbolicLink?: (relativePath: string, absolutePath: string) => void;
+    onReadError?: (
+      relativePath: string,
+      absolutePath: string,
+      error: unknown,
+    ) => void;
+  } = {},
 ): Promise<SourceManifest> {
+  const rejectLinkedMetadata = async (
+    root: string,
+    absolutePath: string,
+  ): Promise<void> => {
+    if (!options.onSymbolicLink) return;
+    let current = root;
+    for (const segment of path.relative(root, absolutePath).split(path.sep)) {
+      current = path.join(current, segment);
+      try {
+        if ((await lstat(current)).isSymbolicLink()) {
+          throw new PapucsError(
+            "Symbolic links in source metadata paths are not supported during configuration comparison.",
+          );
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+        throw error;
+      }
+    }
+  };
+  await rejectLinkedMetadata(
+    context.serversDir,
+    serverConfigPath(context, serverType),
+  );
   const config = await loadServerConfig(context, serverType);
   const files = new Map<string, SourceFile>();
   const overrides: SourceManifest["overrides"] = [];
@@ -93,16 +127,41 @@ export async function collectSourceManifest(
     directory: string,
     source: string,
   ): Promise<void> => {
-    for (const absolutePath of await listFilesRecursive(directory)) {
+    const relative = (absolutePath: string): string =>
+      toPosix(path.relative(directory, absolutePath));
+    for (const absolutePath of await listFilesRecursive(directory, {
+      includeDirectory: options.includeDirectory
+        ? (absolutePath) => options.includeDirectory!(relative(absolutePath))
+        : undefined,
+      onSymbolicLink: options.onSymbolicLink
+        ? (absolutePath) =>
+            options.onSymbolicLink!(relative(absolutePath), absolutePath)
+        : undefined,
+      onReadError: options.onReadError
+        ? (absolutePath, error) =>
+            options.onReadError!(relative(absolutePath), absolutePath, error)
+        : undefined,
+    })) {
       const relPath = toPosix(path.relative(directory, absolutePath));
-      if (relPath === "_layer.yml") {
+      if (
+        relPath === "_layer.yml" ||
+        options.includeFile?.(relPath) === false
+      ) {
         continue;
       }
       const previous = files.get(relPath);
+      let hash: string;
+      try {
+        hash = await sha256File(absolutePath);
+      } catch (error) {
+        if (!options.onReadError) throw error;
+        options.onReadError(relPath, absolutePath, error);
+        continue;
+      }
       const entry: SourceFile = {
         absPath: absolutePath,
         relPath,
-        hash: await sha256File(absolutePath),
+        hash,
         source,
       };
       if (previous) {
@@ -123,7 +182,16 @@ export async function collectSourceManifest(
       );
     }
     const layerDir = path.join(context.layersDir, layer.name);
+    if (
+      options.onSymbolicLink &&
+      existsSync(layerDir) &&
+      (await lstat(layerDir)).isSymbolicLink()
+    ) {
+      options.onSymbolicLink("", layerDir);
+      return;
+    }
     const metadataPath = path.join(layerDir, "_layer.yml");
+    await rejectLinkedMetadata(context.layersDir, metadataPath);
     if (!existsSync(metadataPath)) {
       throw new PapucsError(
         `Layer '${layer.name}' is missing mandatory metadata: ${metadataPath}`,
@@ -152,9 +220,7 @@ export async function collectSourceManifest(
   }
 
   const dataDir = path.join(context.serversDir, serverType, "data");
-  if (existsSync(dataDir)) {
-    await addDirectory(dataDir, `data:${serverType}`);
-  }
+  await addDirectory(dataDir, `data:${serverType}`);
 
   return { config, files, overrides };
 }

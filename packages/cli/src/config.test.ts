@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
-import { readServerConfig } from "./config";
+import { readProjectConfig, readServerConfig } from "./config";
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -32,6 +32,20 @@ async function config(extra: Record<string, unknown> = {}): Promise<string> {
 }
 
 describe("server port base schema", () => {
+  test("malformed metadata errors never echo scalar values", async () => {
+    const file = await config();
+    await writeFile(
+      file,
+      'interpolate_variables:\n  TOKEN: "private-canary\\q"\n',
+    );
+    try {
+      await readServerConfig(file);
+      expect.fail("Expected invalid YAML");
+    } catch (error) {
+      expect(String(error)).toContain("Invalid YAML");
+      expect(String(error)).not.toContain("private-canary");
+    }
+  });
   test.each([1, 25565, 65535])("accepts port base %i", async (portBase) => {
     expect(
       (await readServerConfig(await config({ papucs_port_base: portBase })))
@@ -65,6 +79,58 @@ describe("server port base schema", () => {
       ).rejects.toThrow("papucs_port_base");
     },
   );
+});
+
+describe("project diff schema", () => {
+  async function projectConfig(diff: unknown): Promise<string> {
+    const file = await config();
+    await writeFile(
+      file,
+      JSON.stringify({
+        version: 1,
+        project: "example",
+        runtime: { dir: ".runtime" },
+        sources: { layers: "layers", servers: "servers" },
+        compose: {
+          file: "docker-compose.yml",
+          shared_server_template: "template.yml",
+        },
+        build: {
+          dockerfile_template: "Dockerfile.template",
+          image: "example/server",
+          tags: ["local"],
+        },
+        replaceable_text_extensions: [".yml"],
+        diff,
+      }),
+    );
+    return file;
+  }
+
+  test("accepts legacy projects and defaults an explicit empty diff block", async () => {
+    expect(
+      (await readProjectConfig(await projectConfig(undefined))).diff,
+    ).toBeUndefined();
+    expect((await readProjectConfig(await projectConfig({}))).diff).toEqual({
+      include_runtime: [],
+      exclude: [],
+      changes: ["files", "keys", "values", "types"],
+    });
+  });
+
+  test("validates patterns and rejects categories without echoing their value", async () => {
+    await expect(
+      readProjectConfig(await projectConfig({ include_runtime: ["../**"] })),
+    ).rejects.toThrow("diff.include_runtime.0");
+    const file = await projectConfig({ changes: ["private-canary"] });
+    try {
+      await readProjectConfig(file);
+      expect.fail("Expected invalid category");
+    } catch (error) {
+      expect(String(error)).toContain("diff.changes.0");
+      expect(String(error)).not.toContain("private-canary");
+    }
+  });
 });
 
 describe("server dependency schema", () => {
@@ -111,6 +177,32 @@ describe("server dependency schema", () => {
     await expect(
       readServerConfig(await config({ depends_on: ["gateway"] })),
     ).rejects.toThrow("Invalid configuration");
+  });
+});
+
+describe("server interpolation schema", () => {
+  test("preserves string, number and boolean record values", async () => {
+    const variables = { MESSAGE: "", PORT: 25565, ZERO: 0, ENABLED: false };
+    expect(
+      (
+        await readServerConfig(
+          await config({ interpolate_variables: variables }),
+        )
+      ).interpolate_variables,
+    ).toEqual(variables);
+  });
+
+  test("rejects structured record values without echoing their contents", async () => {
+    const file = await config({
+      interpolate_variables: { TOKEN: { value: "private-canary" } },
+    });
+    try {
+      await readServerConfig(file);
+      expect.fail("Expected invalid interpolation value");
+    } catch (error) {
+      expect(String(error)).toContain("interpolate_variables.TOKEN");
+      expect(String(error)).not.toContain("private-canary");
+    }
   });
 });
 

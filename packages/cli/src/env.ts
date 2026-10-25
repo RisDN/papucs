@@ -5,6 +5,17 @@ import process from "node:process";
 import { PapucsError } from "./errors";
 import type { ProjectContext, ServerConfig } from "./types";
 
+/** Matches the substitutions applied to managed runtime text files. */
+export function interpolateText(
+  text: string,
+  variables: Record<string, string>,
+): string {
+  return text.replace(
+    /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g,
+    (full, key: string) => variables[key] ?? full,
+  );
+}
+
 export function parseEnvContent(content: string): Record<string, string> {
   const result: Record<string, string> = {};
   for (const rawLine of content.split(/\r?\n/)) {

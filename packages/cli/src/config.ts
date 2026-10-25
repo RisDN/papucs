@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import YAML from "yaml";
 import { z } from "zod";
 import { PapucsError } from "./errors";
+import { diffSettingsSchema } from "./diff-settings";
 import type { LayerMeta, ProjectConfig, ServerConfig } from "./types";
 
 const relativePathSchema = z
@@ -38,6 +39,7 @@ const projectConfigSchema = z
       tags: z.array(z.string().trim().min(1)).min(1),
     }),
     preserve_paths: z.array(relativePathSchema).default([]),
+    diff: diffSettingsSchema.optional(),
     replaceable_text_extensions: z
       .array(z.string().regex(/^\.[A-Za-z0-9]+$/))
       .min(1),
@@ -98,7 +100,7 @@ const serverConfigSchema = z
       })
       .optional(),
     interpolate_variables: z
-      .record(z.union([z.string(), z.number(), z.boolean()]))
+      .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
       .optional(),
     layers: layerListSchema.optional(),
     depends_on: z.array(serverDependencySchema).optional(),
@@ -117,9 +119,9 @@ async function readYaml(path: string): Promise<unknown> {
 
   try {
     return YAML.parse(content) as unknown;
-  } catch (error) {
+  } catch {
     throw new PapucsError(
-      `Invalid YAML in '${path}': ${error instanceof Error ? error.message : String(error)}`,
+      `Invalid YAML in '${path}'. Check the document syntax.`,
     );
   }
 }
@@ -128,7 +130,7 @@ function formatSchemaError(path: string, error: z.ZodError): PapucsError {
   const details = error.issues
     .map((issue) => {
       const field = issue.path.length > 0 ? issue.path.join(".") : "<root>";
-      return `${field}: ${issue.message}`;
+      return `${field}: ${issue.code === "invalid_value" ? "Invalid value." : issue.message}`;
     })
     .join("; ");
   return new PapucsError(`Invalid configuration '${path}': ${details}`);

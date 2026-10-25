@@ -50,6 +50,36 @@ file is packaged as `papucs-runtime-replace.sh` in the image build context; use
 entrypoint. Local Compose startup and data-preservation behavior are unchanged
 by this setting.
 
+Compare a managed instance's runtime configuration with its current sources:
+
+```bash
+npx papucs diff spawn-1
+npx papucs diff spawn-1 --check --json
+npx papucs diff spawn-1 --runtime-dir .persistent/spawn-1
+```
+
+The command reads YAML, JSON, TOML and Java properties without modifying source,
+runtime, cache or state files. It does not require Docker. `--check` exits `1`
+when selected differences exist; normal reports exit `0` for differences. Read
+or parse errors always fail the check. A saved managed instance is required even
+when a runtime directory is supplied; relative directories resolve from the
+project root.
+
+Source configuration files are checked automatically. To discover files created
+only at runtime, add project-specific patterns in `papucs.yml`, for example:
+
+```yaml
+diff:
+  include_runtime: ["plugins/example-*/**"]
+  exclude: ["**/userdata.yml"]
+  changes: [files, keys, values, types]
+```
+
+Both pattern lists default to empty; all four categories are enabled by default.
+Patterns use `/` and are case-sensitive. Exclusions apply to source and runtime
+candidates. Reports identify files and keys without printing configuration
+values. They compare current sources, not a historical startup snapshot.
+
 See the [full documentation](https://github.com/RisDN/papucs#readme).
 
 Requires Node.js 22+ and Docker Compose. MIT licensed.

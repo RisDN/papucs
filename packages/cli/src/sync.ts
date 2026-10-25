@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { interpolateText } from "./env";
 import {
   copyFileWithDirs,
   deleteFileAndEmptyParents,
@@ -162,10 +163,7 @@ async function replaceEnvironmentVariables(
     }
     const filePath = path.join(runtimeDataDir, relative);
     const original = await readFile(filePath, "utf8");
-    const replaced = original.replace(
-      /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g,
-      (full, key: string) => variables[key] ?? full,
-    );
+    const replaced = interpolateText(original, variables);
     if (replaced !== original) {
       await writeFile(filePath, replaced, "utf8");
     }

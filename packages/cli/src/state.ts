@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { PapucsError } from "./errors";
 import { atomicWriteFile, ensureDir, nowIso } from "./fs";
 import type { ProjectContext, RuntimeState, SyncCache } from "./types";
 
@@ -44,9 +45,17 @@ export async function loadStateReadOnly(
   if (!existsSync(context.runtimeStatePath)) {
     return emptyState();
   }
-  const parsed = JSON.parse(
-    await readFile(context.runtimeStatePath, "utf8"),
-  ) as RuntimeState;
+  let parsed: RuntimeState;
+  try {
+    parsed = JSON.parse(
+      await readFile(context.runtimeStatePath, "utf8"),
+    ) as RuntimeState;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("Invalid state object.");
+    }
+  } catch {
+    throw new PapucsError("Runtime state could not be read as a JSON object.");
+  }
   return normalizeRuntimeState({
     ...emptyState(),
     ...parsed,

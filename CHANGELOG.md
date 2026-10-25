@@ -2,6 +2,18 @@
 
 All notable changes follow semantic versioning.
 
+## 0.8.0
+
+- Add read-only `diff` for YAML, JSON, TOML and Java properties configuration,
+  comparing managed runtimes with interpolated, effective project sources.
+- Support additional runtime discovery globs, shared exclusions and selectable
+  file, key, value and type differences without reporting configuration values.
+- Add `--runtime-dir`, stable JSON reports and `--check` for automated checks;
+  inspection failures always produce a nonzero exit status.
+- Keep configuration and runtime-state parse errors free of source excerpts.
+- Update schema validation and test dependencies to clear release audit
+  findings.
+
 ## 0.7.0
 
 - Add optional server `build.runtime_script` overrides for project-relative

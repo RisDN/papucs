@@ -83,6 +83,24 @@ describe("source manifest", () => {
     expect(manifest.overrides).toHaveLength(2);
   });
 
+  test("optional file filtering retains layer precedence and omits unrelated files", async () => {
+    const context = await resolveProjectContext({
+      project: await fixture({
+        "layers/base/plugins/example-binary.bin": "binary fixture",
+        "layers/base/extra.yml": "enabled: true\n",
+      }),
+    });
+    const manifest = await collectSourceManifest(context, "spawn", {
+      includeFile: (relative) => relative.endsWith(".yml"),
+    });
+    expect([...manifest.files.keys()].sort()).toEqual([
+      "config.yml",
+      "extra.yml",
+    ]);
+    expect(manifest.files.get("config.yml")?.source).toBe("data:spawn");
+    expect(manifest.overrides).toHaveLength(2);
+  });
+
   test("omits skip-build layers only during build", async () => {
     const context = await resolveProjectContext({ project: await fixture() });
     const runtime = await collectSourceManifest(context, "spawn");

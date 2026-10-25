@@ -18,8 +18,104 @@ containing `papucs.yml` and may not escape that directory.
 | `build.tags`                     | One or more output tag templates                           |
 | `preserve_paths`                 | Runtime paths preserved during rebuild and ignored by sync |
 | `replaceable_text_extensions`    | Files eligible for `${ENV_KEY}` replacement                |
+| `diff`                           | Optional runtime configuration comparison settings         |
 
 Canonical YAML fields use `snake_case`.
+
+## Runtime configuration diff
+
+The optional project-level `diff` block configures `papucs diff`. Omitting it
+uses these defaults:
+
+```yaml
+diff:
+  include_runtime: []
+  exclude: []
+  changes: [files, keys, values, types]
+```
+
+Every supported configuration file in the server's effective source manifest is
+selected automatically, whether or not it matches `include_runtime`.
+`include_runtime` adds runtime files to inspect when no source file exists.
+`exclude` removes matching paths from both sets and always takes precedence. The
+effective manifest contains only the selected server's layers and `data/`
+overrides, not files belonging exclusively to other server types.
+
+For example, discover additional files under plugins whose directory names start
+with `example-`, while ignoring a runtime data file:
+
+```yaml
+diff:
+  include_runtime:
+    - "plugins/example-*/**"
+  exclude:
+    - "**/userdata.yml"
+  changes: [files, keys, values, types]
+```
+
+This discovers a runtime-only
+`plugins/example-travel/translation/en/messages.yml`, including when its entire
+translation directory is absent from the sources. A source `server.properties`
+is still checked even though it does not match the plugin pattern. The sample
+patterns are project choices, not built-in defaults.
+
+Glob expressions must be complete within each `/`-separated path segment; brace
+or extglob alternatives cannot span directory separators. Patterns are
+case-sensitive globs against paths relative to the runtime data root, using `/`
+on every platform. `*` matches within a path segment, `**` matches across
+directories, and `?` matches one character within a segment. Use the separate
+`exclude` list for exclusions; leading `!` negation is not supported. Absolute
+paths, `..` path segments and backslash separators are rejected. Wildcards also
+match hidden entries. Patterns do not change source-layer resolution or copy any
+files.
+
+Only `.yml`, `.yaml`, `.json`, `.toml` and `.properties` files are compared.
+JARs, world data and other extensions are skipped even when a pattern matches.
+`preserve_paths` controls rebuild/sync behavior independently and does not
+exclude files from a diff. `replaceable_text_extensions` controls environment
+replacement independently; the diff applies replacement to eligible source files
+in memory before parsing them.
+
+The `changes` list selects finding categories:
+
+| Category | Reported difference                                               |
+| -------- | ----------------------------------------------------------------- |
+| `files`  | A whole file is missing from either source or runtime             |
+| `keys`   | A mapping key is missing from either source or runtime            |
+| `values` | A scalar value or list content/order differs                      |
+| `types`  | A value changes type, such as string to number or mapping to list |
+
+A whole-file finding does not also report all of its missing keys. A type change
+is reported as `types`, rather than duplicated under `values`. Removing a
+category only hides its findings; it does not hide parsing or file-reading
+errors. An empty `changes` list still validates the selected files.
+
+### Comparison rules
+
+All supported files are decoded as UTF-8. YAML uses version 1.2 semantics. YAML,
+JSON and TOML mappings are compared by decoded keys and values, independent of
+key order. Comments and syntax-only formatting are ignored where the format
+permits them. Lists retain their order; changing list content produces a value
+finding for that list.
+
+For example, YAML `title: 'Spawn'` and `title: "Spawn"` are equivalent. A quoted
+`"10"` remains distinct from the number `10`; a missing key remains distinct
+from an existing `null`. Whitespace inside a string and decoded escape sequences
+are part of the value. Large integers and TOML date/time values must remain
+distinguishable; an unsupported or invalid representation is an error, not
+permission to silently compare rounded values.
+
+Java properties keys and values are strings. Its escape sequences, Unicode
+escapes, separators and continued lines are decoded before comparison. Repeated
+keys use the final value in file order. Quotes are literal content:
+`title='Spawn'` differs from `title="Spawn"`. An inline `#` is also value
+content, not a trailing comment.
+
+Invalid syntax, duplicate YAML/JSON/TOML keys, unsupported YAML tags and
+selected symbolic links fail the check. No text comparison fallback treats an
+unparseable file as equal. See the
+[CLI reference](cli.md#compare-runtime-configuration) for target selection,
+report fields and exit codes.
 
 ## Server definition
 

@@ -1,5 +1,6 @@
 import { Command, CommanderError } from "commander";
 import { commandAttach } from "./commands/attach";
+import { commandDiff, formatDiff } from "./commands/diff";
 import { commandBuildServer, resolveBuildServerTypes } from "./commands/build";
 import {
   commandConfigValidate,
@@ -346,6 +347,30 @@ function buildProgram(): Command {
         if (options.json) {
           printJson(jsonEnvelope("sync", { instances: result }));
         }
+      },
+    );
+
+  program
+    .command("diff <instance>")
+    .description("compare runtime configuration with current effective sources")
+    .option("--runtime-dir <directory>", "read an alternate runtime directory")
+    .option("--json", "emit stable JSON")
+    .option("--check", "fail when configuration differences are found")
+    .action(
+      async (
+        instance: string,
+        options: JsonOption & { runtimeDir?: string; check?: boolean },
+      ) => {
+        const result = await commandDiff(await context(), instance, {
+          runtimeDir: options.runtimeDir,
+        });
+        const failed =
+          result.errors.length > 0 ||
+          (options.check === true && result.hasDifferences);
+        if (options.json)
+          printJson({ ...jsonEnvelope("diff", result), ok: !failed });
+        else for (const line of formatDiff(result)) console.log(line);
+        if (failed) process.exitCode = 1;
       },
     );
 

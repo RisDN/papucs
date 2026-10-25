@@ -168,6 +168,90 @@ cannot reliably be identified as secrets; use `--tail 0` to omit logs.
 - `papucs status [type] [--json]`: reports running, runtime, last-sync, and
   pending-change state.
 
+## Compare runtime configuration
+
+```bash
+papucs diff spawn-1
+papucs diff spawn-1 --check --json
+papucs diff spawn-1 --runtime-dir .persistent/spawn-1
+```
+
+`papucs diff <instance> [--runtime-dir <directory>] [--json] [--check]` compares
+runtime configuration with the current effective source files for a managed
+instance. It reads files only: Docker is not required, no mutation lock is
+acquired, and source files, runtime files, caches and saved state are unchanged.
+Both running and stopped instances can be checked.
+
+The target accepts a managed instance ID, service name or server name. A saved
+instance entry is required even with `--runtime-dir`; a directory left behind
+after `down` or `stopall` is not sufficient. The default read root is the
+instance's saved runtime data directory. A relative override is resolved from
+the project root containing `papucs.yml`; an absolute directory is also allowed.
+The directory must exist. An override changes only where files are read, not the
+instance's identity, environment or `${PAPUCS_DATA_PATH}` value.
+
+The baseline applies nested layers and whole-file overrides in their normal
+order, followed by server `data/` files. Local `--skip-build` layers
+participate. Current project/server environment values and instance placeholders
+are applied in memory using the same rules as runtime materialization. This is a
+comparison with current sources, not a startup snapshot: a finding does not
+establish whether a plugin, a manual runtime edit or a later source change
+caused it.
+
+Supported files are UTF-8 `.yml`, `.yaml`, `.json`, `.toml` and `.properties`.
+Source configuration files are always candidates. The optional
+[`diff.include_runtime` patterns](configuration.md#runtime-configuration-diff)
+add runtime-only candidates, allowing discovery of a complete configuration or
+translation file missing from every selected source layer. Exclusions apply to
+both groups. Other extensions are skipped. `preserve_paths` and
+`replaceable_text_extensions` do not select files for this command.
+
+Each finding identifies its relative file path and category. Key and value
+findings use JSON Pointer paths; for example, the literal key `message.title` is
+`/message.title`, while nested `message: { title: ... }` is `/message/title`.
+When a source file exists, its winning project-relative path and layer/data
+origin are included. A runtime-only file has no inferred destination layer.
+Configuration values and parser source excerpts are never printed.
+
+Whole-file absence produces one finding rather than a finding for each key.
+Syntax formatting, comments and mapping order do not count as changes.
+Equivalent YAML/TOML string quoting is ignored, but scalar types, decoded string
+content and list order remain significant. Java properties quotes are literal
+value content. See the [format rules](configuration.md#comparison-rules).
+
+Read failures, invalid documents, selected symbolic links and detected file
+changes during a read are errors, not clean results. Category filters cannot
+suppress these errors. A live runtime can change between file reads; the report
+is not an atomic snapshot of the running application.
+
+### Results and exit codes
+
+Normal reports exit `0` even when differences exist. With `--check`, any
+selected difference produces exit `1`. An incomplete or failed check also exits
+`1`; invalid CLI usage exits `2`. The JSON envelope's `ok` is false for check
+failures and for differences when `--check` is set. Findings and errors remain
+separate.
+
+`--json` uses the standard `schemaVersion: 1` envelope with `command: "diff"`.
+Its `data` contains:
+
+| Field                      | Meaning                                                                                                       |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `instanceId`, `serverType` | Managed instance and selected source type                                                                     |
+| `runtimeDir`               | Absolute directory read by this invocation                                                                    |
+| `baseline`                 | `"current-sources"`                                                                                           |
+| `filesChecked`             | Number of selected files checked                                                                              |
+| `hasDifferences`           | Whether selected findings exist                                                                               |
+| `findings`                 | Relative `file`, `category`, `kind`, optional JSON Pointer `pointer`, and optional `source: { path, origin }` |
+| `errors`                   | File, side, error code and a message without configuration values                                             |
+
+Finding kinds distinguish `missing-in-source`, `missing-in-runtime`,
+`key-missing-in-source`, `key-missing-in-runtime`, `value-changed` and
+`type-changed`. Error codes distinguish `read-error`, `parse-error`,
+`unsupported-link` and `changed-during-read`. A top-level configuration or
+target error uses the CLI's normal error envelope instead of a partial diff
+result.
+
 ## Image build
 
 - `papucs build <type...>`: build selected server images.

@@ -2,6 +2,8 @@ import { beforeEach, afterEach, describe, expect, test, vi } from "vitest";
 import { runCli, main } from "./cli";
 import { resolveProjectContext } from "./context";
 import { commandStart } from "./commands/start";
+import { commandDiff, formatDiff } from "./commands/diff";
+import type { DiffResult } from "./diff-types";
 import { commandStopPlan, formatStopPlan } from "./commands/stop-plan";
 import { commandStopAll } from "./commands/lifecycle";
 import {
@@ -16,6 +18,10 @@ import type { ProjectContext, RuntimeState } from "./types";
 
 vi.mock("./context", () => ({ resolveProjectContext: vi.fn() }));
 vi.mock("./commands/start", () => ({ commandStart: vi.fn() }));
+vi.mock("./commands/diff", () => ({
+  commandDiff: vi.fn(),
+  formatDiff: vi.fn(),
+}));
 vi.mock("./commands/stop-plan", () => ({
   commandStopPlan: vi.fn(),
   formatStopPlan: vi.fn(),
@@ -60,6 +66,105 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   process.exitCode = initialExitCode;
+});
+
+describe("configuration diff CLI", () => {
+  const clean: DiffResult = {
+    instanceId: "spawn-1",
+    serverType: "spawn",
+    runtimeDir: "/project/runtime/spawn-1",
+    baseline: "current-sources",
+    filesChecked: 2,
+    hasDifferences: false,
+    findings: [],
+    errors: [],
+  };
+
+  test("reads without a mutation lock and emits one JSON document", async () => {
+    vi.mocked(commandDiff).mockResolvedValue(clean);
+    await runCli([
+      "--project",
+      "/project",
+      "diff",
+      "spawn-1",
+      "--runtime-dir",
+      "persistent/spawn-1",
+      "--json",
+    ]);
+    expect(commandDiff).toHaveBeenCalledWith(project, "spawn-1", {
+      runtimeDir: "persistent/spawn-1",
+    });
+    expect(withProjectLock).not.toHaveBeenCalled();
+    expect(JSON.parse(output)).toEqual({
+      schemaVersion: 1,
+      ok: true,
+      command: "diff",
+      data: clean,
+      warnings: [],
+    });
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  test.each([false, true])(
+    "check=%s controls differences exit status",
+    async (check) => {
+      vi.mocked(commandDiff).mockResolvedValue({
+        ...clean,
+        hasDifferences: true,
+        findings: [
+          {
+            file: "config.yml",
+            category: "keys",
+            kind: "key-missing-in-source",
+            pointer: "/message",
+          },
+        ],
+      });
+      await runCli([
+        "diff",
+        "spawn-1",
+        "--json",
+        ...(check ? ["--check"] : []),
+      ]);
+      expect(JSON.parse(output).ok).toBe(!check);
+      expect(process.exitCode).toBe(check ? 1 : undefined);
+    },
+  );
+
+  test("incomplete comparison fails even without check", async () => {
+    vi.mocked(commandDiff).mockResolvedValue({
+      ...clean,
+      errors: [
+        {
+          file: "config.yml",
+          side: "runtime",
+          code: "parse-error",
+          message: "Invalid YAML.",
+        },
+      ],
+    });
+    await runCli(["diff", "spawn-1", "--json"]);
+    expect(JSON.parse(output).ok).toBe(false);
+    expect(process.exitCode).toBe(1);
+  });
+
+  test("human output uses the formatter", async () => {
+    const printed = vi
+      .spyOn(console, "log")
+      .mockImplementation(() => undefined);
+    vi.mocked(commandDiff).mockResolvedValue(clean);
+    vi.mocked(formatDiff).mockReturnValue(["Checked 2 configuration files."]);
+    await runCli(["diff", "spawn-1"]);
+    expect(printed).toHaveBeenCalledWith("Checked 2 configuration files.");
+    expect(withProjectLock).not.toHaveBeenCalled();
+  });
+
+  test("missing target is a usage error without running a comparison", async () => {
+    await main(["diff", "--json"]);
+    expect(process.exitCode).toBe(2);
+    expect(JSON.parse(output).ok).toBe(false);
+    expect(commandDiff).not.toHaveBeenCalled();
+  });
 });
 
 describe("lifecycle CLI contracts", () => {

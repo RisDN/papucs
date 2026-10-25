@@ -1,3 +1,5 @@
+import type { DiffSettings } from "./diff-types";
+
 export type JsonObject = Record<string, unknown>;
 export type RuntimeComposeService = Record<string, unknown>;
 
@@ -24,6 +26,7 @@ export interface ProjectConfig {
   build: BuildSettings;
   preserve_paths: string[];
   replaceable_text_extensions: string[];
+  diff?: DiffSettings;
 }
 
 export interface ProjectContext {

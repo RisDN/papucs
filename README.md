@@ -2,8 +2,8 @@
 
 Papucs is a local-first Minecraft server development and OCI image build CLI. It
 turns versioned layers and server definitions into disposable local Docker
-Compose runtimes, supports incremental synchronization, and builds images for
-handoff to any runtime platform.
+Compose runtimes, supports incremental synchronization and runtime configuration
+comparison, and builds images for handoff to any runtime platform.
 
 Papucs is not a production control plane. It does not deploy, roll back,
 monitor, back up, or operate production servers.
@@ -94,6 +94,7 @@ papucs restartall
 papucs rebuild <instance_id>
 papucs pull <instance_id> <runtime_path|dir/*> <layer>
 papucs sync <server_type> [--dry-run]
+papucs diff <instance_id> [--runtime-dir <directory>] [--json] [--check]
 papucs status [server_type] [--json]
 papucs diagnose [instance_id|service] [--tail <lines>] [--json]
 papucs stopall [--dry-run] [--json]
@@ -110,6 +111,14 @@ without rebuilding runtime data. Use `stopall --dry-run` to preview dependency
 order and configuration differences, or `diagnose` to inspect shutdown evidence.
 See the [lifecycle reference](docs/cli.md#local-lifecycle) for their scope and
 limits.
+
+Use `diff` to find missing files, missing keys and semantic value changes
+between a managed runtime and its current source configuration. YAML, JSON, TOML
+and Java properties are supported. The command is read-only and does not require
+Docker; add `--check` to fail on differences. Runtime-only files are discovered
+through optional project patterns. See the
+[diff reference](docs/cli.md#compare-runtime-configuration) and
+[configuration](docs/configuration.md#runtime-configuration-diff).
 
 Server definitions can declare configurable runtime dependencies on Compose
 services, server types, or managed instances. Papucs resolves the graph before
@@ -133,7 +142,8 @@ Commands supporting `--json` write only a versioned JSON envelope to stdout:
 Exit codes:
 
 - `0`: success
-- `1`: project validation or runtime failure
+- `1`: project validation or runtime failure, or selected `diff --check`
+  findings
 - `2`: invalid CLI usage
 
 ## Documentation
