@@ -330,6 +330,29 @@ describe("plugin lists in image builds", () => {
     expect(existsSync(context.runtimeRoot)).toBe(false);
   });
 
+  test("doctor warns about plugin files no server lists", async () => {
+    const context = await pluginFixture();
+    expect(await commandDoctor(context)).toContainEqual(
+      check("ok", "3 plugin file(s) listed."),
+    );
+    await writeFile(path.join(context.root, "jars/zeta.jar"), "zeta\n");
+    await writeFile(path.join(context.root, "jars/eta.jar"), "eta\n");
+    const checks = await commandDoctor(context);
+    expect(checks).toContainEqual(
+      check(
+        "warn",
+        "2 file(s) in plugins.dir are not listed by any server: eta.jar, zeta.jar.",
+      ),
+    );
+    expect(checks).toContainEqual(
+      expect.objectContaining({ id: "project-sources", status: "ok" }),
+    );
+
+    function check(status: string, message: string) {
+      return { id: "plugin-files", status, message };
+    }
+  });
+
   test("validates every selected build before the first image", async () => {
     const context = await pluginFixture();
     await mkdir(path.join(context.serversDir, "other/data"), {
