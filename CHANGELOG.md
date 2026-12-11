@@ -2,6 +2,23 @@
 
 All notable changes follow semantic versioning.
 
+## 0.9.0
+
+- Add optional `plugins.dir` in `papucs.yml` and `plugins` lists in layer and
+  server definitions. Listed files from the shared directory are installed as
+  `plugins/<name>` by every manifest-based command; layer lists follow layer
+  order and `--skip-build`.
+- Reject missing files, repeated names, lists without `plugins.dir`, invalid
+  names, symbolic links and physical `plugins/<name>` files that compete with a
+  listed file before any runtime, cache or image change.
+- Add read-only `manifest <type> [--json]`, reporting each effective file's
+  path, source and SHA-256 in stable path order.
+- Validate every selected server type before the first image of a multi-type
+  `build`.
+- Warn in `doctor` about files in `plugins.dir` that no server lists.
+- A `plugins` key in `_layer.yml` or a server definition is now validated as a
+  plugin list; projects without `plugins.dir` are otherwise unchanged.
+
 ## 0.8.0
 
 - Add read-only `diff` for YAML, JSON, TOML and Java properties configuration,
