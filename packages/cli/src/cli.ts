@@ -27,6 +27,7 @@ import { resolveProjectContext } from "./context";
 import { runCompose } from "./docker";
 import { errorMessage, PapucsError, StopFailure, UsageError } from "./errors";
 import { withProjectLock } from "./lock";
+import { describeSourceManifest } from "./manifest";
 import { createReporter, jsonEnvelope, printJson } from "./output";
 import { loadStateReadOnly } from "./state";
 import type { ProjectContext, Reporter } from "./types";
@@ -373,6 +374,21 @@ function buildProgram(): Command {
         if (failed) process.exitCode = 1;
       },
     );
+
+  program
+    .command("manifest <serverType>")
+    .description("list the effective source files with SHA-256 hashes")
+    .option("--json", "emit stable JSON")
+    .action(async (serverType: string, options: JsonOption) => {
+      const result = await describeSourceManifest(await context(), serverType);
+      if (options.json) {
+        printJson(jsonEnvelope("manifest", result));
+      } else {
+        for (const file of result.files) {
+          console.log(`${file.sha256}  ${file.path}  ${file.source}`);
+        }
+      }
+    });
 
   program
     .command("status [serverType]")

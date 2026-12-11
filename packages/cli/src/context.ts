@@ -136,6 +136,9 @@ export async function resolveProjectContext(
       "sources.servers",
     ),
     layersDir: resolveInsideRoot(root, config.sources.layers, "sources.layers"),
+    ...(config.plugins && {
+      pluginsDir: resolveInsideRoot(root, config.plugins.dir, "plugins.dir"),
+    }),
     sharedServerComposeTemplatePath: resolveInsideRoot(
       root,
       config.compose.shared_server_template,

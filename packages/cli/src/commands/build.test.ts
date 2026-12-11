@@ -1,11 +1,22 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { resolveProjectContext } from "../context";
 import { runCommand } from "../process";
-import { commandBuildServer, sanitizeDockerTagValue } from "./build";
+import {
+  commandBuildServer,
+  resolveBuildServerTypes,
+  sanitizeDockerTagValue,
+} from "./build";
 import {
   commandConfigValidate,
   commandDoctor,
@@ -227,5 +238,144 @@ describe("server runtime script selection", () => {
         status: "error",
       }),
     );
+  });
+});
+
+describe("plugin lists in image builds", () => {
+  async function pluginFixture() {
+    const context = await fixture();
+    const root = context.root;
+    const project = JSON.parse(
+      await readFile(path.join(root, "papucs.yml"), "utf8"),
+    );
+    await writeFile(
+      path.join(root, "papucs.yml"),
+      JSON.stringify({ ...project, plugins: { dir: "jars" } }),
+    );
+    const server = JSON.parse(
+      await readFile(path.join(root, "servers/spawn/spawn.yml"), "utf8"),
+    );
+    const files: Record<string, string> = {
+      "servers/spawn/spawn.yml": JSON.stringify({
+        ...server,
+        layers: ["base", "local --skip-build"],
+        plugins: ["gamma.jar"],
+      }),
+      "layers/base/_layer.yml": "name: base\nplugins: [alpha.jar]\n",
+      "layers/local/_layer.yml": "name: local\nplugins: [beta.jar]\n",
+      "jars/alpha.jar": "alpha\n",
+      "jars/beta.jar": "beta\n",
+      "jars/gamma.jar": "gamma\n",
+    };
+    for (const [relative, contents] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(root, relative)), { recursive: true });
+      await writeFile(path.join(root, relative), contents);
+    }
+    return await resolveProjectContext({ project: root });
+  }
+
+  test("packages listed plugins under data/plugins except skip-build lists", async () => {
+    const context = await pluginFixture();
+    let packaged: string[] = [];
+    vi.mocked(runCommand).mockImplementation(async (command, args) => {
+      if (command === "docker" && args[0] === "build") {
+        const pluginDir = path.join(args.at(-1)!, "data", "plugins");
+        packaged = (await readdir(pluginDir)).sort();
+        expect(await readFile(path.join(pluginDir, "alpha.jar"), "utf8")).toBe(
+          "alpha\n",
+        );
+      }
+      return { code: 0, stdout: "fixture", stderr: "" };
+    });
+
+    await commandBuildServer(
+      context,
+      "spawn",
+      { push: false, dryRun: false },
+      reporter,
+    );
+    expect(packaged).toEqual(["alpha.jar", "gamma.jar"]);
+  });
+
+  test("a forgotten physical plugin stops validation and builds before writing", async () => {
+    const context = await pluginFixture();
+    const message =
+      "Plugin file 'alpha.jar' listed in layers/base/_layer.yml conflicts with servers/spawn/data/plugins/alpha.jar.";
+    await mkdir(path.join(context.serversDir, "spawn/data/plugins"), {
+      recursive: true,
+    });
+    await writeFile(
+      path.join(context.serversDir, "spawn/data/plugins/alpha.jar"),
+      "old\n",
+    );
+
+    await expect(commandConfigValidate(context)).rejects.toThrow(message);
+    expect(await commandDoctor(context)).toContainEqual(
+      expect.objectContaining({
+        id: "project-sources",
+        status: "error",
+        message,
+      }),
+    );
+    vi.mocked(runCommand).mockClear();
+    await expect(
+      commandBuildServer(
+        context,
+        "spawn",
+        { push: false, dryRun: false },
+        reporter,
+      ),
+    ).rejects.toThrow(message);
+    expect(runCommand).not.toHaveBeenCalled();
+    expect(existsSync(context.runtimeRoot)).toBe(false);
+  });
+
+  test("doctor warns about plugin files no server lists", async () => {
+    const context = await pluginFixture();
+    expect(await commandDoctor(context)).toContainEqual(
+      check("ok", "3 plugin file(s) listed."),
+    );
+    await writeFile(path.join(context.root, "jars/zeta.jar"), "zeta\n");
+    await writeFile(path.join(context.root, "jars/eta.jar"), "eta\n");
+    const checks = await commandDoctor(context);
+    expect(checks).toContainEqual(
+      check(
+        "warn",
+        "2 file(s) in plugins.dir are not listed by any server: eta.jar, zeta.jar.",
+      ),
+    );
+    expect(checks).toContainEqual(
+      expect.objectContaining({ id: "project-sources", status: "ok" }),
+    );
+
+    function check(status: string, message: string) {
+      return { id: "plugin-files", status, message };
+    }
+  });
+
+  test("validates every selected build before the first image", async () => {
+    const context = await pluginFixture();
+    await mkdir(path.join(context.serversDir, "other/data"), {
+      recursive: true,
+    });
+    await writeFile(
+      path.join(context.serversDir, "other/other.yml"),
+      JSON.stringify({
+        name: "other",
+        image: "example/base",
+        compose_service: "minecraft",
+        instance_name: "test-other-%index%",
+        papucs_port_base: 25600,
+        plugins: ["omega.jar"],
+      }),
+    );
+    await expect(
+      resolveBuildServerTypes(context, ["spawn", "other"], false, reporter),
+    ).rejects.toThrow(
+      "Plugin file 'omega.jar' listed in servers/other/other.yml was not found in jars.",
+    );
+    await expect(
+      resolveBuildServerTypes(context, ["spawn"], false, reporter),
+    ).resolves.toEqual(["spawn"]);
   });
 });

@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
 import { readYamlObject } from "../config";
 import { resolveServerComposeTemplatePath } from "../compose";
 import { resolveServerRuntimeScriptPath } from "../context";
@@ -104,8 +105,14 @@ export async function commandDoctor(
   try {
     await readYamlObject(context.composeFilePath);
     const serverTypes = await listServerTypes(context);
+    const listedPlugins = new Set<string>();
     for (const serverType of serverTypes) {
       const manifest = await collectSourceManifest(context, serverType);
+      for (const file of manifest.files.values()) {
+        if (file.source.startsWith("plugins:")) {
+          listedPlugins.add(path.basename(file.relPath));
+        }
+      }
       const composePath = resolveServerComposeTemplatePath(context, serverType);
       await readYamlObject(composePath);
       const customScript = manifest.config.build?.runtime_script !== undefined;
@@ -128,6 +135,9 @@ export async function commandDoctor(
           );
         }
       }
+    }
+    if (context.pluginsDir !== undefined) {
+      checks.push(await pluginFilesCheck(context.pluginsDir, listedPlugins));
     }
     checks.push(
       check(
@@ -159,6 +169,27 @@ export async function commandDoctor(
     );
   }
   return checks;
+}
+
+async function pluginFilesCheck(
+  pluginsDir: string,
+  listed: Set<string>,
+): Promise<DoctorCheck> {
+  let names: string[];
+  try {
+    names = await readdir(pluginsDir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    names = [];
+  }
+  const unlisted = names.filter((name) => !listed.has(name)).sort();
+  return unlisted.length === 0
+    ? check("plugin-files", "ok", `${listed.size} plugin file(s) listed.`)
+    : check(
+        "plugin-files",
+        "warn",
+        `${unlisted.length} file(s) in plugins.dir are not listed by any server: ${unlisted.join(", ")}.`,
+      );
 }
 
 export async function commandConfigValidate(

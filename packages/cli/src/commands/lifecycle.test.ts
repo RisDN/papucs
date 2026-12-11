@@ -14,11 +14,14 @@ import {
   commandRebuild,
   commandRestartAll,
   commandRestartBatch,
+  commandStatus,
   commandSync,
   commandStopAll,
   commandUpBatch,
   replaceInstanceRuntimeData,
 } from "./lifecycle";
+import { commandDiff } from "./diff";
+import { listFilesRecursive } from "../fs";
 
 vi.mock("../process", () => ({ runCommand: vi.fn() }));
 const mockedRunCommand = vi.mocked(runCommand);
@@ -1263,5 +1266,94 @@ describe("dependency lifecycle", () => {
     )) {
       expect(args).toContain("label=com.docker.compose.oneoff=False");
     }
+  });
+});
+
+describe("plugin lists across lifecycle commands", () => {
+  async function pluginProject(): Promise<ProjectContext> {
+    const base = await lifecycleProject({ existing: false });
+    const project = JSON.parse(await readFile(base.configPath, "utf8"));
+    await writeFile(
+      base.configPath,
+      JSON.stringify({ ...project, plugins: { dir: "jars" } }),
+    );
+    await mkdir(path.join(base.root, "jars"));
+    await writeFile(path.join(base.root, "jars", "alpha.jar"), "alpha 1\n");
+    const configPath = path.join(base.serversDir, "idle", "idle.yml");
+    const config = JSON.parse(await readFile(configPath, "utf8"));
+    await writeFile(
+      configPath,
+      JSON.stringify({ ...config, plugins: ["alpha.jar"] }),
+    );
+    return await resolveProjectContext({ project: base.root });
+  }
+
+  async function runtimeSnapshot(
+    context: ProjectContext,
+  ): Promise<Record<string, string>> {
+    const files = await listFilesRecursive(context.runtimeRoot);
+    return Object.fromEntries(
+      await Promise.all(
+        files
+          .sort()
+          .map(async (file) => [
+            path.relative(context.runtimeRoot, file),
+            await readFile(file, "utf8"),
+          ]),
+      ),
+    );
+  }
+
+  test("installs, reports and synchronizes listed plugins", async () => {
+    const context = await pluginProject();
+    const [instance] = await commandUpBatch(context, ["idle"], reporter);
+    const installed = path.join(
+      context.runtimeRoot,
+      instance!.runtimeDataDir,
+      "plugins",
+      "alpha.jar",
+    );
+    expect(await readFile(installed, "utf8")).toBe("alpha 1\n");
+    expect(await commandStatus(context, "idle")).toMatchObject([
+      { id: "idle-1", pendingChanges: false },
+    ]);
+
+    await writeFile(path.join(context.root, "jars", "alpha.jar"), "alpha 2\n");
+    expect(await commandStatus(context, "idle")).toMatchObject([
+      { id: "idle-1", pendingChanges: true },
+    ]);
+    expect(await commandSync(context, "idle", false, reporter)).toEqual({
+      "idle-1": { changed: ["plugins/alpha.jar"], deleted: [] },
+    });
+    expect(await readFile(installed, "utf8")).toBe("alpha 2\n");
+  });
+
+  test("a competing physical plugin stops every command before changes", async () => {
+    const context = await pluginProject();
+    await commandUpBatch(context, ["idle"], reporter);
+    await mkdir(path.join(context.serversDir, "idle", "data", "plugins"));
+    await writeFile(
+      path.join(context.serversDir, "idle", "data", "plugins", "alpha.jar"),
+      "old\n",
+    );
+    await writeFile(path.join(context.root, "jars", "alpha.jar"), "alpha 2\n");
+    const before = await runtimeSnapshot(context);
+    const eventCount = events.length;
+    const message =
+      "Plugin file 'alpha.jar' listed in servers/idle/idle.yml conflicts with servers/idle/data/plugins/alpha.jar.";
+
+    for (const run of [
+      () => commandSync(context, "idle", false, reporter),
+      () => commandSync(context, "idle", true, reporter),
+      () => commandRestartBatch(context, ["idle-1"], reporter),
+      () => commandRebuild(context, "idle-1", reporter),
+      () => commandUpBatch(context, ["idle"], reporter),
+      () => commandStatus(context, "idle"),
+      () => commandDiff(context, "idle-1", {}),
+    ]) {
+      await expect(run()).rejects.toThrow(message);
+    }
+    expect(events.slice(eventCount)).toEqual([]);
+    expect(await runtimeSnapshot(context)).toEqual(before);
   });
 });

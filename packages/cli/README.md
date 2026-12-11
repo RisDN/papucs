@@ -80,6 +80,23 @@ Patterns use `/` and are case-sensitive. Exclusions apply to source and runtime
 candidates. Reports identify files and keys without printing configuration
 values. They compare current sources, not a historical startup snapshot.
 
+Keep plugin files in one shared directory and list them per layer or server:
+
+```yaml
+# papucs.yml
+plugins:
+  dir: plugin-jars
+
+# layers/shared-plugins/_layer.yml or servers/spawn/spawn.yml
+plugins:
+  - alpha.jar
+```
+
+Each listed file is installed as `plugins/<name>`. Missing files, repeated names
+and a physical `plugins/<name>` in an applied layer or server `data` fail
+validation before anything changes. `npx papucs manifest spawn --json` lists the
+effective files with their sources and SHA-256 hashes.
+
 See the [full documentation](https://github.com/RisDN/papucs#readme).
 
 Requires Node.js 22+ and Docker Compose. MIT licensed.

@@ -22,6 +22,13 @@ Resolution order is explicit `--config`, explicit `--project`, then upward
   source without starting Docker workloads, including the path and existence of
   explicit server `build.runtime_script` overrides. Use `doctor` to check the
   default runtime adapter as well.
+- `papucs manifest <type> [--json]`: lists the server type's effective source
+  files without Docker or runtime changes. Each entry has its target `path`, the
+  `source` that supplies it (`layer:<name>`, `data:<type>`,
+  `plugins:layer:<name>` or `plugins:server:<type>`) and the `sha256` of its
+  contents. Entries are sorted by path, so unchanged sources produce
+  byte-identical output. Text output prints `<sha256>  <path>  <source>` per
+  line. The view matches local runtimes: `--skip-build` layers are included.
 
 ## Local lifecycle
 
