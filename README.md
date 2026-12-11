@@ -71,6 +71,9 @@ replaceable_text_extensions: [.yml, .yaml, .json, .properties]
 - `servers/<type>/<type>.yml` selects layers, container image, Compose service,
   naming, and build behavior.
 - `servers/<type>/data` overrides layer files.
+- Optional `plugins.dir` names one shared plugin directory; layers and servers
+  select files from it with a `plugins` list. See
+  [plugin lists](docs/configuration.md#plugin-lists).
 - `.runtime` contains generated local state and must not be edited or committed.
 - The source `docker-compose.yml` remains user-owned.
 
@@ -83,6 +86,7 @@ build exclusions.
 ```text
 papucs doctor
 papucs config validate
+papucs manifest <server_type> [--json]
 papucs dev <server_type>
 papucs up <server_type...>
 papucs start <instance_id|service...> [--wait-timeout <seconds>] [--json]

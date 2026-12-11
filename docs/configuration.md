@@ -16,6 +16,7 @@ containing `papucs.yml` and may not escape that directory.
 | `build.dockerfile_template`      | Default Dockerfile template                                |
 | `build.image`                    | Output image repository template                           |
 | `build.tags`                     | One or more output tag templates                           |
+| `plugins.dir`                    | Optional shared directory for listed plugin files          |
 | `preserve_paths`                 | Runtime paths preserved during rebuild and ignored by sync |
 | `replaceable_text_extensions`    | Files eligible for `${ENV_KEY}` replacement                |
 | `diff`                           | Optional runtime configuration comparison settings         |
@@ -339,6 +340,72 @@ includes it. Local runtimes and synchronization include flagged layers.
 
 Validation rejects missing `_layer.yml`, mismatched names, invalid `layers`
 lists, and circular references, reporting the cycle's layer chain.
+
+## Plugin lists
+
+A project can keep plugin files in one shared directory and select them per
+layer and server instead of copying them into each source layer. Set the
+directory in `papucs.yml`:
+
+```yaml
+plugins:
+  dir: plugin-jars
+```
+
+Then list file names in `_layer.yml` or the server definition:
+
+```yaml
+# layers/shared-plugins/_layer.yml
+name: shared-plugins
+plugins:
+  - alpha.jar
+  - beta.jar
+
+# servers/spawn/spawn.yml
+layers:
+  - shared-plugins
+plugins:
+  - gamma.jar
+```
+
+Each listed file is added to the effective source manifest as `plugins/<name>`,
+with the contents of `<plugins.dir>/<name>`. A server receives the union of its
+own list and the lists of every layer it applies, directly or through nested
+layers. A layer's list is applied together with that layer's own files, in the
+same order, and the server's list follows its `data` directory. `--skip-build`
+removes a layer's list from image builds together with its files; local runtimes
+and synchronization keep it. Every command that reads the manifest uses the
+result, including `up`, `restart`, `rebuild`, `dev`, `sync`, `status`, `build`,
+`diff`, `config validate`, `doctor` and `manifest`. `diff` does not compare
+plugin files, because they are not configuration files.
+
+Rules:
+
+- Names are plain file names: they contain no `/` or `\`, and are not `.` or
+  `..`.
+- `plugins.dir` is relative to the project root, stays inside it and may not
+  contain a symbolic link. Listed files must be regular files, not links.
+- A list requires `plugins.dir`. `plugins.dir` without lists is allowed.
+- A name may appear only once in a server's effective chain. A layer applied
+  more than once declares its list once.
+- A listed name may not also exist as a physical `plugins/<name>` file in an
+  applied layer or the server's `data` directory.
+- Files in `plugins.dir` that no server lists are reported by `doctor` as a
+  warning.
+
+Validation fails before any file, runtime or image is changed, naming the
+declaring file:
+
+```text
+Plugin list in layers/base/_layer.yml requires plugins.dir in papucs.yml.
+Plugin file 'alpha.jar' listed in layers/base/_layer.yml was not found in plugin-jars.
+Plugin file 'alpha.jar' is listed twice in layers/base/_layer.yml.
+Plugin file 'alpha.jar' is listed in both layers/base/_layer.yml and servers/spawn/spawn.yml.
+Plugin file 'alpha.jar' listed in layers/base/_layer.yml conflicts with servers/spawn/data/plugins/alpha.jar.
+Plugin file 'alpha.jar' in plugin-jars must be a regular file.
+```
+
+Use `papucs manifest <type> --json` to inspect the resulting file set.
 
 ## Placeholders
 
