@@ -11,8 +11,9 @@ import {
   formatStopDiagnostics,
   type StopDiagnostics,
 } from "./diagnostics";
-import { StopFailure } from "./errors";
+import { PapucsError, StopFailure } from "./errors";
 import { withProjectLock } from "./lock";
+import { describeSourceManifest } from "./manifest";
 import { loadStateReadOnly } from "./state";
 import type { ProjectContext, RuntimeState } from "./types";
 
@@ -33,6 +34,10 @@ vi.mock("./diagnostics", () => ({
 }));
 vi.mock("./lock", () => ({ withProjectLock: vi.fn() }));
 vi.mock("./state", () => ({ loadStateReadOnly: vi.fn() }));
+vi.mock("./manifest", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  describeSourceManifest: vi.fn(),
+}));
 
 const project = { root: "/project" } as ProjectContext;
 const diagnostics: StopDiagnostics = {
@@ -335,6 +340,59 @@ describe("lifecycle CLI contracts", () => {
       ok: true,
       command: "stopall",
       data: { stopped: true },
+    });
+  });
+});
+
+describe("manifest CLI", () => {
+  const report = {
+    serverType: "spawn",
+    files: [
+      { path: "config.yml", source: "data:spawn", sha256: "a".repeat(64) },
+      {
+        path: "plugins/alpha.jar",
+        source: "plugins:layer:base",
+        sha256: "b".repeat(64),
+      },
+    ],
+  };
+
+  test("reads without a mutation lock and emits one JSON document", async () => {
+    vi.mocked(describeSourceManifest).mockResolvedValue(report);
+    await runCli(["manifest", "spawn", "--json"]);
+    expect(withProjectLock).not.toHaveBeenCalled();
+    expect(describeSourceManifest).toHaveBeenCalledWith(project, "spawn");
+    expect(JSON.parse(output)).toEqual({
+      schemaVersion: 1,
+      ok: true,
+      command: "manifest",
+      data: report,
+      warnings: [],
+    });
+  });
+
+  test("prints one line per file", async () => {
+    vi.mocked(describeSourceManifest).mockResolvedValue(report);
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    await runCli(["manifest", "spawn"]);
+    expect(log.mock.calls).toEqual([
+      [`${"a".repeat(64)}  config.yml  data:spawn`],
+      [`${"b".repeat(64)}  plugins/alpha.jar  plugins:layer:base`],
+    ]);
+  });
+
+  test("source errors exit with status 1", async () => {
+    vi.mocked(describeSourceManifest).mockRejectedValue(
+      new PapucsError(
+        "Plugin file 'alpha.jar' listed in a was not found in b.",
+      ),
+    );
+    await main(["manifest", "spawn", "--json"]);
+    expect(process.exitCode).toBe(1);
+    expect(JSON.parse(output)).toMatchObject({
+      ok: false,
+      command: "manifest",
+      data: null,
     });
   });
 });

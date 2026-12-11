@@ -343,6 +343,36 @@ async function rejectLinkedPluginsDir(
   }
 }
 
+export interface ManifestReport {
+  serverType: string;
+  files: Array<{ path: string; source: string; sha256: string }>;
+}
+
+export async function describeSourceManifest(
+  context: ProjectContext,
+  serverTypeValue: string,
+): Promise<ManifestReport> {
+  const serverType = validateIdentifier(serverTypeValue, "Server type");
+  const manifest = await collectSourceManifest(context, serverType);
+  return {
+    serverType,
+    // Code-unit order keeps the report byte-stable across locales.
+    files: [...manifest.files.values()]
+      .sort((left, right) =>
+        left.relPath < right.relPath
+          ? -1
+          : left.relPath > right.relPath
+            ? 1
+            : 0,
+      )
+      .map((file) => ({
+        path: file.relPath,
+        source: file.source,
+        sha256: file.hash,
+      })),
+  };
+}
+
 export function reportOverrides(
   reporter: Reporter,
   overrides: SourceManifest["overrides"],

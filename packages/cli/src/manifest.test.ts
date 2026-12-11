@@ -11,7 +11,11 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { resolveProjectContext } from "./context";
-import { collectSourceManifest, parseLayerConfigEntry } from "./manifest";
+import {
+  collectSourceManifest,
+  describeSourceManifest,
+  parseLayerConfigEntry,
+} from "./manifest";
 
 const directories: string[] = [];
 
@@ -749,6 +753,54 @@ describe("plugin lists", () => {
     const linkedFile = await resolveProjectContext({ project: root });
     await expect(collectSourceManifest(linkedFile, "spawn")).rejects.toThrow(
       "Plugin file 'alpha.jar' in jars must be a regular file.",
+    );
+  });
+});
+
+describe("manifest report", () => {
+  test("lists every effective file sorted by path with content hashes", async () => {
+    const root = await fixture({
+      "papucs.yml": pluginProjectYaml,
+      "jars/beta.jar": "beta\n",
+      "jars/Alpha.jar": "alpha\n",
+      "layers/base/_layer.yml": "name: base\nplugins: [beta.jar, Alpha.jar]\n",
+      "layers/base/a.yml": "a: 1\n",
+    });
+    const context = await resolveProjectContext({ project: root });
+    const sha256 = (content: string) =>
+      createHash("sha256").update(content).digest("hex");
+
+    const first = await describeSourceManifest(context, "spawn");
+    expect(first).toEqual({
+      serverType: "spawn",
+      files: [
+        { path: "a.yml", source: "layer:base", sha256: sha256("a: 1\n") },
+        {
+          path: "config.yml",
+          source: "data:spawn",
+          sha256: sha256("source: server\n"),
+        },
+        {
+          path: "plugins/Alpha.jar",
+          source: "plugins:layer:base",
+          sha256: sha256("alpha\n"),
+        },
+        {
+          path: "plugins/beta.jar",
+          source: "plugins:layer:base",
+          sha256: sha256("beta\n"),
+        },
+      ],
+    });
+    expect(JSON.stringify(await describeSourceManifest(context, "spawn"))).toBe(
+      JSON.stringify(first),
+    );
+  });
+
+  test("rejects an invalid server type", async () => {
+    const context = await resolveProjectContext({ project: await fixture() });
+    await expect(describeSourceManifest(context, "../spawn")).rejects.toThrow(
+      "Server type",
     );
   });
 });
