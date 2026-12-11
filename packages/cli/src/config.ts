@@ -38,6 +38,7 @@ const projectConfigSchema = z
       image: z.string().trim().min(1),
       tags: z.array(z.string().trim().min(1)).min(1),
     }),
+    plugins: z.object({ dir: relativePathSchema }).strict().optional(),
     preserve_paths: z.array(relativePathSchema).default([]),
     diff: diffSettingsSchema.optional(),
     replaceable_text_extensions: z
@@ -77,10 +78,22 @@ const serverDependencySchema = z.union([
 
 const layerListSchema = z.array(z.string().trim().min(1));
 
+const pluginListSchema = z.array(
+  z
+    .string()
+    .trim()
+    .min(1)
+    .refine(
+      (value) => value !== "." && value !== ".." && !/[/\\\0]/.test(value),
+      "Plugin file name must be a plain file name.",
+    ),
+);
+
 const layerMetaSchema = z
   .object({
     name: z.string().trim().min(1),
     layers: layerListSchema.optional(),
+    plugins: pluginListSchema.optional(),
   })
   .passthrough();
 
@@ -103,6 +116,7 @@ const serverConfigSchema = z
       .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
       .optional(),
     layers: layerListSchema.optional(),
+    plugins: pluginListSchema.optional(),
     depends_on: z.array(serverDependencySchema).optional(),
   })
   .passthrough();

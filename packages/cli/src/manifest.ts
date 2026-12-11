@@ -122,6 +122,72 @@ export async function collectSourceManifest(
   const files = new Map<string, SourceFile>();
   const overrides: SourceManifest["overrides"] = [];
   const activeLayers: string[] = [];
+  const display = (absolutePath: string): string =>
+    toPosix(path.relative(context.root, absolutePath));
+  // Directories whose own plugins/<name> files would compete with a listed plugin.
+  const appliedDirectories: string[] = [];
+  const pluginOwners = new Map<string, string>();
+  let pluginsDirChecked = false;
+
+  const addPlugins = async (
+    names: string[],
+    declaredIn: string,
+    source: string,
+  ): Promise<void> => {
+    if (names.length === 0) return;
+    const declaration = display(declaredIn);
+    const pluginsDir = context.pluginsDir;
+    if (pluginsDir === undefined) {
+      throw new PapucsError(
+        `Plugin list in ${declaration} requires plugins.dir in papucs.yml.`,
+      );
+    }
+    if (!pluginsDirChecked) {
+      await rejectLinkedPluginsDir(context.root, pluginsDir);
+      pluginsDirChecked = true;
+    }
+    const seen = new Set<string>();
+    for (const name of names) {
+      if (seen.has(name)) {
+        throw new PapucsError(
+          `Plugin file '${name}' is listed twice in ${declaration}.`,
+        );
+      }
+      seen.add(name);
+      const owner = pluginOwners.get(name);
+      // A layer applied more than once declares the same plugins again.
+      if (owner === declaration) continue;
+      if (owner !== undefined) {
+        throw new PapucsError(
+          `Plugin file '${name}' is listed in both ${owner} and ${declaration}.`,
+        );
+      }
+      pluginOwners.set(name, declaration);
+      const absolutePath = path.join(pluginsDir, name);
+      let info;
+      try {
+        info = await lstat(absolutePath);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        throw new PapucsError(
+          `Plugin file '${name}' listed in ${declaration} was not found in ${display(pluginsDir)}.`,
+        );
+      }
+      if (!info.isFile()) {
+        throw new PapucsError(
+          `Plugin file '${name}' in ${display(pluginsDir)} must be a regular file.`,
+        );
+      }
+      const relPath = `plugins/${name}`;
+      if (options.includeFile?.(relPath) === false) continue;
+      files.set(relPath, {
+        absPath: absolutePath,
+        relPath,
+        hash: await sha256File(absolutePath),
+        source,
+      });
+    }
+  };
 
   const addDirectory = async (
     directory: string,
@@ -210,6 +276,12 @@ export async function collectSourceManifest(
         await addLayer(childLayer);
       }
       await addDirectory(layerDir, `layer:${layer.name}`);
+      appliedDirectories.push(layerDir);
+      await addPlugins(
+        metadata.plugins ?? [],
+        metadataPath,
+        `plugins:layer:${layer.name}`,
+      );
     } finally {
       activeLayers.pop();
     }
@@ -221,8 +293,54 @@ export async function collectSourceManifest(
 
   const dataDir = path.join(context.serversDir, serverType, "data");
   await addDirectory(dataDir, `data:${serverType}`);
+  appliedDirectories.push(dataDir);
+  await addPlugins(
+    config.plugins ?? [],
+    serverConfigPath(context, serverType),
+    `plugins:server:${serverType}`,
+  );
+
+  // Checked on disk so source filters cannot hide a second source for one target.
+  for (const [name, declaration] of pluginOwners) {
+    for (const directory of appliedDirectories) {
+      const physical = path.join(directory, "plugins", name);
+      if (await pathExists(physical)) {
+        throw new PapucsError(
+          `Plugin file '${name}' listed in ${declaration} conflicts with ${display(physical)}.`,
+        );
+      }
+    }
+  }
 
   return { config, files, overrides };
+}
+
+async function pathExists(absolutePath: string): Promise<boolean> {
+  try {
+    await lstat(absolutePath);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+async function rejectLinkedPluginsDir(
+  root: string,
+  pluginsDir: string,
+): Promise<void> {
+  let current = root;
+  for (const segment of path.relative(root, pluginsDir).split(path.sep)) {
+    if (!segment) continue;
+    current = path.join(current, segment);
+    try {
+      if (!(await lstat(current)).isSymbolicLink()) continue;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+    throw new PapucsError("plugins.dir must not contain a symbolic link.");
+  }
 }
 
 export function reportOverrides(

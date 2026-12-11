@@ -209,6 +209,31 @@ export async function resolveBuildServerTypes(
   actions: boolean,
   reporter: Reporter,
 ): Promise<string[]> {
+  const selected = await selectBuildServerTypes(
+    context,
+    requested,
+    actions,
+    reporter,
+  );
+  if (selected.length > 1) {
+    // Validate every build source before the first image changes.
+    for (const serverType of selected) {
+      await collectSourceManifest(
+        context,
+        validateIdentifier(serverType, "Server type"),
+        { skipBuildLayers: true },
+      );
+    }
+  }
+  return selected;
+}
+
+async function selectBuildServerTypes(
+  context: ProjectContext,
+  requested: string[],
+  actions: boolean,
+  reporter: Reporter,
+): Promise<string[]> {
   if (!actions) {
     if (requested.length === 0) {
       throw new PapucsError("At least one server type is required.", 2);

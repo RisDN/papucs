@@ -24,6 +24,9 @@ export interface ProjectConfig {
     shared_server_template: string;
   };
   build: BuildSettings;
+  plugins?: {
+    dir: string;
+  };
   preserve_paths: string[];
   replaceable_text_extensions: string[];
   diff?: DiffSettings;
@@ -43,6 +46,7 @@ export interface ProjectContext {
   composeFilePath: string;
   serversDir: string;
   layersDir: string;
+  pluginsDir?: string;
   sharedServerComposeTemplatePath: string;
   dockerfileTemplatePath: string;
   runtimeReplaceScriptPath: string;
@@ -75,6 +79,7 @@ export interface ServerConfig {
   build?: ServerBuildConfig;
   interpolate_variables?: Record<string, string | number | boolean>;
   layers?: string[];
+  plugins?: string[];
   depends_on?: ServerDependency[];
   [key: string]: unknown;
 }
@@ -82,6 +87,7 @@ export interface ServerConfig {
 export interface LayerMeta {
   name: string;
   layers?: string[];
+  plugins?: string[];
 }
 
 export interface SourceFile {
