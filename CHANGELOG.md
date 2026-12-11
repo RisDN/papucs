@@ -18,6 +18,7 @@ All notable changes follow semantic versioning.
 - Warn in `doctor` about files in `plugins.dir` that no server lists.
 - A `plugins` key in `_layer.yml` or a server definition is now validated as a
   plugin list; projects without `plugins.dir` are otherwise unchanged.
+- Update development dependencies to clear release audit findings.
 
 ## 0.8.0
 
